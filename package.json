@@ -1,0 +1,14 @@
+{
+  "name": "marea-restaurant",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Концепция сайта рыбного ресторана в тропическом стиле",
+  "scripts": {
+    "start": "python3 -I -m http.server 5173 --bind 127.0.0.1",
+    "test": "node --test tests/structure.test.js && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
+  }
+}
