@@ -138,6 +138,8 @@ form .button { margin-top: 6px; }
 .navigation > a[aria-current='page'] { color: var(--coral); text-decoration: underline; text-underline-offset: 7px; text-decoration-thickness: 1px; }
 .footer-navigation { display: flex; flex-wrap: wrap; gap: 16px 25px; font-size: 12px; }
 .footer-navigation a { padding-block: 12px; }
+.staff-entry { padding-block: 12px; color: var(--muted); font-size: 11px; text-decoration: underline; text-underline-offset: 3px; }
+.staff-entry:hover { color: var(--coral); }
 .footer-navigation a:hover, .breadcrumb a:hover { color: var(--coral); }
 .home-visit, .next-stop { display: flex; align-items: center; justify-content: space-between; gap: 35px; }
 .home-visit > div > p:not(.eyebrow) { max-width: 470px; margin: 23px 0 0; color: #d2dbcd; font-size: 13px; line-height: 1.9; }

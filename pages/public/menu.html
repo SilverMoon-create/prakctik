@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#163c32">
   <meta name="description" content="Демонстрационное меню MAREA: закуски, рыба и морепродукты, овощные блюда, тропические десерты и яркие напитки.">
   <title>Наше меню — MAREA</title>
-  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css">
-  <script src="app.js" defer></script>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shared/css/public.css">
+  <script src="/shared/js/public.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Перейти к содержимому</a>
@@ -37,10 +37,10 @@
     </section>
 
     <div class="menu-photo-strip wrap" aria-label="Блюда и напитки из примерного меню">
-      <img src="assets/salmon.webp" alt="Обжаренный лосось со свежими овощами и зеленью" width="800" height="533">
-      <img src="assets/shrimp.webp" alt="Большая миска розовых креветок в панцире" width="800" height="533">
-      <img src="assets/salad.webp" alt="Яркий боул с авокадо, нутом и свежими овощами" width="800" height="533">
-      <img src="assets/drink.webp" alt="Яркие тропические коктейли с дольками лайма" width="800" height="533">
+      <img src="/assets/salmon.webp" alt="Обжаренный лосось со свежими овощами и зеленью" width="800" height="533">
+      <img src="/assets/shrimp.webp" alt="Большая миска розовых креветок в панцире" width="800" height="533">
+      <img src="/assets/salad.webp" alt="Яркий боул с авокадо, нутом и свежими овощами" width="800" height="533">
+      <img src="/assets/drink.webp" alt="Яркие тропические коктейли с дольками лайма" width="800" height="533">
     </div>
 
     <section id="menu" class="full-menu wrap" aria-label="Примерное меню блюд и напитков">
@@ -112,7 +112,7 @@
     <section class="visit-section section-space" aria-labelledby="menu-visit-title"><div class="wrap home-visit"><div><p class="eyebrow">ВКУСНАЯ ЕДА. ПРЕКРАСНАЯ КОМПАНИЯ.</p><h2 id="menu-visit-title">Приходите с аппетитом. <br><em>Оставайтесь ради атмосферы.</em></h2></div><a class="button button-cream" href="visit.html">Спланировать визит <span aria-hidden="true">↗</span></a></div></section>
   </main>
 
-  <footer class="site-footer wrap"><a class="footer-brand" href="index.html">marea<span aria-hidden="true"> ✳</span></a><nav class="footer-navigation" aria-label="Навигация в подвале"><a href="index.html">Главная</a><a href="menu.html">Меню</a><a href="story.html">О нас</a><a href="visit.html">В гостях у нас</a></nav><span>© <span id="year">2026</span> MAREA · Концепция ресторана</span></footer>
+  <footer class="site-footer wrap"><a class="footer-brand" href="index.html">marea<span aria-hidden="true"> ✳</span></a><nav class="footer-navigation" aria-label="Навигация в подвале"><a href="index.html">Главная</a><a href="menu.html">Меню</a><a href="story.html">О нас</a><a href="visit.html">В гостях у нас</a></nav><a class="staff-entry" href="/pages/auth/login.html">Вход для сотрудников</a><span>© <span id="year">2026</span> MAREA · Концепция ресторана</span></footer>
   <noscript><p class="wrap menu-disclaimer">Включите JavaScript, чтобы попробовать демоформу бронирования. Этот сайт-концепция не принимает настоящие бронирования.</p></noscript>
   <dialog id="reservation-dialog" aria-labelledby="reservation-title" aria-describedby="reservation-description">
     <button class="dialog-close" type="button" aria-label="Закрыть демоформу бронирования">×</button>

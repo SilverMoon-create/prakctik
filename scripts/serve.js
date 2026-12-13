@@ -10,6 +10,36 @@ const types = {
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
 };
+const files = new Map([
+  ['/', 'pages/public/index.html'],
+  ['/index.html', 'pages/public/index.html'],
+  ['/menu.html', 'pages/public/menu.html'],
+  ['/story.html', 'pages/public/story.html'],
+  ['/visit.html', 'pages/public/visit.html'],
+  ['/pages/public/index.html', 'pages/public/index.html'],
+  ['/pages/public/menu.html', 'pages/public/menu.html'],
+  ['/pages/public/story.html', 'pages/public/story.html'],
+  ['/pages/public/visit.html', 'pages/public/visit.html'],
+  ['/pages/auth/login.html', 'pages/auth/login.html'],
+  ['/pages/workers/cook/index.html', 'pages/workers/cook/index.html'],
+  ['/pages/workers/manager/index.html', 'pages/workers/manager/index.html'],
+  ['/pages/workers/admin/index.html', 'pages/workers/admin/index.html'],
+  ['/shared/css/public.css', 'shared/css/public.css'],
+  ['/shared/css/workers.css', 'shared/css/workers.css'],
+  ['/shared/js/public.js', 'shared/js/public.js'],
+  ['/shared/js/login.js', 'shared/js/login.js'],
+  ['/shared/js/workers.js', 'shared/js/workers.js'],
+  // Auth modules are independently owned but intentionally served to worker pages.
+  ['/shared/js/auth.js', 'shared/js/auth.js'],
+  ['/shared/js/supabase.js', 'shared/js/supabase.js'],
+  ['/assets/favicon.svg', 'assets/favicon.svg'],
+  ['/assets/coast.webp', 'assets/coast.webp'],
+  ['/assets/drink.webp', 'assets/drink.webp'],
+  ['/assets/fish.webp', 'assets/fish.webp'],
+  ['/assets/salad.webp', 'assets/salad.webp'],
+  ['/assets/salmon.webp', 'assets/salmon.webp'],
+  ['/assets/shrimp.webp', 'assets/shrimp.webp'],
+]);
 
 if (!Number.isInteger(port) || port < 0 || port > 65535) {
   console.error('PORT должен быть целым числом от 0 до 65535.');
@@ -31,18 +61,16 @@ const server = createServer(async (request, response) => {
     response.end();
     return;
   }
-  if (path === '/') path = '/index.html';
-
-  // Раздаём только сайт, не исходное задание, документацию или файлы разработки.
-  if (!/^\/(index\.html|menu\.html|story\.html|visit\.html|styles\.css|app\.js|assets\/[a-z]+\.(webp|svg))$/.test(path)) {
+  const file = files.get(path);
+  if (!file) {
     response.writeHead(404);
     response.end();
     return;
   }
 
   try {
-    const content = await readFile(new URL(path.slice(1), root));
-    const extension = path.slice(path.lastIndexOf('.'));
+    const content = await readFile(new URL(file, root));
+    const extension = file.slice(file.lastIndexOf('.'));
     response.writeHead(200, {
       'Content-Type': types[extension],
       'Content-Length': content.length,

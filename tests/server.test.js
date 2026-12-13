@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test, { before, after } from 'node:test';
+import test, { after, before } from 'node:test';
 
 let fixture;
 let entry;
@@ -13,7 +13,7 @@ let baseURL;
 
 before(async () => {
   fixture = await mkdtemp(join(tmpdir(), 'marea проверка '));
-  for (const path of ['scripts', 'index.html', 'menu.html', 'story.html', 'visit.html', 'styles.css', 'app.js', 'assets', 'README.md', 'package.json']) {
+  for (const path of ['scripts', 'pages', 'shared', 'assets', 'README.md', 'package.json']) {
     await cp(new URL(`../${path}`, import.meta.url), join(fixture, path), { recursive: true });
   }
   entry = join(fixture, 'scripts', 'serve.js');
@@ -51,33 +51,38 @@ after(async () => {
   if (fixture) await rm(fixture, { recursive: true, force: true });
 });
 
-test('сервер работает из папки с пробелами и кириллицей независимо от рабочего каталога', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const paths = new Set(['/', '/index.html', '/menu.html', '/story.html', '/visit.html']);
-  for (const [, path] of html.matchAll(/(?:src|href)="([^"#]+)"/g)) paths.add(`/${path}`);
-  for (const path of paths) {
-    const response = await fetch(`${baseURL}${path}`);
-    assert.equal(response.status, 200, path);
-    const file = path === '/' ? '/index.html' : path;
-    const expected = await readFile(new URL(`..${file}`, import.meta.url));
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected, path);
+const publicPages = ['index.html', 'menu.html', 'story.html', 'visit.html'];
+
+test('сервер сохраняет корневые URL и раздаёт канонические страницы из новой папки', async () => {
+  for (const page of publicPages) {
+    const expected = await readFile(new URL(`../pages/public/${page}`, import.meta.url));
+    for (const path of [`/${page}`, `/pages/public/${page}`]) {
+      const response = await fetch(`${baseURL}${path}`);
+      assert.equal(response.status, 200, path);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected, path);
+    }
   }
+  const home = await fetch(`${baseURL}/`);
+  assert.deepEqual(Buffer.from(await home.arrayBuffer()), await readFile(new URL('../pages/public/index.html', import.meta.url)));
 });
 
 test('сервер возвращает MIME-типы, UTF-8, HEAD и ссылки с параметрами', async () => {
   for (const [path, type] of [
-    ['index.html', 'text/html; charset=utf-8'],
-    ['styles.css', 'text/css; charset=utf-8'],
-    ['app.js', 'text/javascript; charset=utf-8'],
+    ['pages/public/index.html', 'text/html; charset=utf-8'],
+    ['pages/auth/login.html', 'text/html; charset=utf-8'],
+    ['shared/css/public.css', 'text/css; charset=utf-8'],
+    ['shared/css/workers.css', 'text/css; charset=utf-8'],
+    ['shared/js/public.js', 'text/javascript; charset=utf-8'],
+    ['shared/js/workers.js', 'text/javascript; charset=utf-8'],
     ['assets/favicon.svg', 'image/svg+xml'],
     ['assets/coast.webp', 'image/webp'],
   ]) {
     const get = await fetch(`${baseURL}/${path}?v=1`);
-    assert.equal(get.status, 200);
+    assert.equal(get.status, 200, path);
     assert.equal(get.headers.get('content-type'), type);
     assert.equal(get.headers.get('x-content-type-options'), 'nosniff');
     const head = await fetch(`${baseURL}/${path}`, { method: 'HEAD' });
-    assert.equal(head.status, 200);
+    assert.equal(head.status, 200, path);
     assert.equal(head.headers.get('content-length'), get.headers.get('content-length'));
     assert.equal(await head.text(), '');
   }
@@ -85,12 +90,13 @@ test('сервер возвращает MIME-типы, UTF-8, HEAD и ссылк
   assert.match(await home.text(), /Свежесть/);
 });
 
-test('сервер не раскрывает приватные файлы, каталоги и пути вне сайта', async () => {
+test('сервер не раскрывает приватные файлы, каталоги и пути вне явного списка', async () => {
   for (const path of [
     '/README.md', '/package.json', '/Practice2026_2.pdf', '/.git/config',
     '/docs/REQUIREMENTS.md', '/assets/README.md', '/scripts/serve.js',
     '/node_modules/playwright/package.json', '/missing.html', '/assets/missing.webp',
-    '/assets/', '/%2e%2e/package.json', '/assets/%2e%2e/package.json',
+    '/assets/', '/shared/js/unknown.js', '/pages/public/unknown.html',
+    '/%2e%2e/package.json', '/assets/%2e%2e/package.json',
     '/assets%2f..%2fpackage.json', '/assets%5c..%5cpackage.json',
   ]) {
     const response = await fetch(`${baseURL}${path}`);

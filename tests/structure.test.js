@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
-import { readFile, access, readdir } from 'node:fs/promises';
+import { access, readFile, readdir } from 'node:fs/promises';
 import test from 'node:test';
 
 const root = new URL('../', import.meta.url);
-const files = (await readdir(root)).filter((file) => file.endsWith('.html')).sort();
-const pages = new Map(await Promise.all(files.map(async (file) => [file, await readFile(new URL(file, root), 'utf8')])));
+const publicRoot = new URL('../pages/public/', import.meta.url);
+const files = (await readdir(publicRoot)).filter((file) => file.endsWith('.html')).sort();
+const pages = new Map(await Promise.all(files.map(async (file) => [file, await readFile(new URL(file, publicRoot), 'utf8')])));
+
+function localFile(reference) {
+  return reference.startsWith('/')
+    ? new URL(reference.slice(1), root)
+    : new URL(reference, publicRoot);
+}
 
 for (const [file, html] of pages) {
   test(`${file}: локальные ресурсы, ссылки и якоря доступны; идентификаторы уникальны`, async () => {
@@ -13,7 +20,7 @@ for (const [file, html] of pages) {
     for (const [, reference] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
       assert.ok(!/^https?:/.test(reference), `Внешний запрос при работе: ${reference}`);
       const [path, fragment] = reference.split('#');
-      if (path) await access(new URL(path, root));
+      if (path) await access(localFile(path));
       if (fragment) {
         const target = path ? pages.get(path) : html;
         assert.ok(target?.includes(`id="${fragment}"`), `Отсутствует цель ссылки: ${reference}`);
@@ -25,7 +32,7 @@ for (const [file, html] of pages) {
   });
 }
 
-test('на четырёх страницах единая навигация, отметка текущей страницы и одинаковая форма', () => {
+test('публичные страницы находятся отдельно, сохраняют корневую навигацию и отдельный вход сотрудников', () => {
   assert.deepEqual(files, ['index.html', 'menu.html', 'story.html', 'visit.html']);
   const homeDialog = pages.get('index.html').match(/<dialog\b[\s\S]*?<\/dialog>/)[0];
   const titles = [];
@@ -34,6 +41,8 @@ test('на четырёх страницах единая навигация, о
     for (const target of files) assert.ok(navigation.includes(`href="${target}"`));
     assert.match(navigation, new RegExp(`href="${file.replace('.', '\\.')}" aria-current="page"`));
     assert.equal([...navigation.matchAll(/aria-current="page"/g)].length, 1);
+    assert.doesNotMatch(navigation, /Вход для сотрудников/);
+    assert.match(html, /<a class="staff-entry" href="\/pages\/auth\/login\.html">Вход для сотрудников<\/a>/);
     assert.equal(html.match(/<dialog\b[\s\S]*?<\/dialog>/)[0], homeDialog);
     titles.push(html.match(/<title>([^<]+)<\/title>/)[1]);
   }
@@ -68,4 +77,17 @@ test('меню содержит 20 уникальных позиций с цен
   for (const [, name, price] of pages.get('index.html').matchAll(/<h3>([^<]+)<\/h3><span class="dish-price">([^<]+)<\/span>/g)) {
     assert.ok(html.includes(`<h3>${name}</h3><span class="dish-price">${price}</span>`), `Избранная позиция отличается: ${name}`);
   }
+});
+
+test('страницы работников скрывают пространство до проверки доступа и не содержат секретов', async () => {
+  for (const role of ['cook', 'manager', 'admin']) {
+    const html = await readFile(new URL(`../pages/workers/${role}/index.html`, import.meta.url), 'utf8');
+    assert.match(html, new RegExp(`<main class="worker-shell wrap" data-role="${role}" hidden>`));
+    assert.match(html, /src="\/shared\/js\/workers\.js"/);
+    assert.doesNotMatch(html, /(?:anon|service_role|eyJ[a-zA-Z0-9_-]+)/i);
+  }
+  const login = await readFile(new URL('../pages/auth/login.html', import.meta.url), 'utf8');
+  assert.match(login, /<form id="login-form" method="post">/);
+  assert.match(login, /<button class="button" type="submit" disabled>/);
+  assert.match(login, /<noscript>/);
 });
