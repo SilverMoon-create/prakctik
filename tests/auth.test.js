@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import test, { after, beforeEach } from 'node:test';
+
+class MemoryStorage {
+  #values = new Map();
+
+  getItem(key) {
+    return this.#values.has(key) ? this.#values.get(key) : null;
+  }
+
+  setItem(key, value) {
+    this.#values.set(key, String(value));
+  }
+
+  removeItem(key) {
+    this.#values.delete(key);
+  }
+
+  entries() {
+    return [...this.#values.entries()];
+  }
+}
+
+const originalFetch = globalThis.fetch;
+const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+let storage;
+let requests;
+let responder;
+
+function setStorage(value) {
+  storage = value;
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    writable: true,
+    value
+  });
+}
+
+function response(status, body) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
+function session(accessToken = 'access-token', refreshToken = 'refresh-token', expiresAt = Date.now() / 1000 + 3600) {
+  storage.setItem('marea.worker.session', JSON.stringify({
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    expires_at: expiresAt
+  }));
+}
+
+const userId = '11111111-1111-4111-8111-111111111111';
+const { getInventory, getWorker, rolePaths, signIn, signOut } = await import('../shared/js/auth.js');
+
+beforeEach(() => {
+  setStorage(new MemoryStorage());
+  requests = [];
+  responder = () => {
+    throw new Error('Unexpected request');
+  };
+  globalThis.fetch = async (url, options) => {
+    const request = { url: new URL(url), options };
+    requests.push(request);
+    return responder(request);
+  };
+});
+
+after(() => {
+  globalThis.fetch = originalFetch;
+  if (originalStorage) Object.defineProperty(globalThis, 'sessionStorage', originalStorage);
+  else delete globalThis.sessionStorage;
+});
+
+test('signIn uses Auth, stores only a session, and trusts worker_profiles role', async () => {
+  responder = ({ url, options }) => {
+    if (url.pathname === '/auth/v1/token') {
+      assert.equal(url.searchParams.get('grant_type'), 'password');
+      assert.deepEqual(JSON.parse(options.body), { email: 'cook@example.test', password: 'secret' });
+      return response(200, { access_token: 'a', refresh_token: 'r', expires_at: 2_000_000_000 });
+    }
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId, user_metadata: { role: 'admin' } });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'cook' }]);
+    throw new Error(`Unexpected path ${url.pathname}`);
+  };
+
+  assert.deepEqual(await signIn(' cook@example.test ', 'secret'), {
+    user: { id: userId, user_metadata: { role: 'admin' } },
+    role: 'cook'
+  });
+  assert.equal(requests.length, 3);
+  assert.equal(requests[1].options.headers.Authorization, 'Bearer a');
+  assert.equal(requests[2].url.search, `?user_id=eq.${userId}&select=role`);
+  assert.deepEqual(storage.entries(), [[
+    'marea.worker.session',
+    JSON.stringify({ access_token: 'a', refresh_token: 'r', expires_at: 2_000_000_000 })
+  ]]);
+});
+
+test('getWorker never falls back to user metadata or legacy accounts.job', async () => {
+  session();
+  responder = ({ url }) => {
+    if (url.pathname === '/auth/v1/user') {
+      return response(200, { id: userId, user_metadata: { role: 'admin' }, job: 3 });
+    }
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'not-a-role' }]);
+    throw new Error(`Unexpected path ${url.pathname}`);
+  };
+
+  assert.equal(await getWorker(), null);
+  assert.deepEqual(storage.entries(), []);
+  assert.deepEqual(requests.map(({ url }) => url.pathname), ['/auth/v1/user', '/rest/v1/worker_profiles']);
+});
+
+test('getWorker refreshes an expired session before validating identity and role', async () => {
+  session('old-access', 'old-refresh', Date.now() / 1000 - 1);
+  responder = ({ url, options }) => {
+    if (url.pathname === '/auth/v1/token') {
+      assert.equal(url.searchParams.get('grant_type'), 'refresh_token');
+      assert.deepEqual(JSON.parse(options.body), { refresh_token: 'old-refresh' });
+      return response(200, { access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600 });
+    }
+    if (url.pathname === '/auth/v1/user') {
+      assert.equal(options.headers.Authorization, 'Bearer new-access');
+      return response(200, { id: userId });
+    }
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'manager' }]);
+    throw new Error(`Unexpected path ${url.pathname}`);
+  };
+
+  assert.deepEqual(await getWorker(), { user: { id: userId }, role: 'manager' });
+  assert.equal(JSON.parse(storage.entries()[0][1]).access_token, 'new-access');
+});
+
+test('authentication failures and network failures fail closed', async () => {
+  session();
+  responder = ({ url }) => {
+    if (url.pathname === '/auth/v1/user') return response(401, { message: 'expired' });
+    throw new Error(`Unexpected path ${url.pathname}`);
+  };
+  assert.equal(await getWorker(), null);
+  assert.deepEqual(storage.entries(), []);
+
+  session();
+  responder = () => {
+    throw new TypeError('offline');
+  };
+  assert.equal(await getWorker(), null);
+});
+
+test('getInventory accepts only the two read-only inventory tables', async () => {
+  responder = ({ url }) => {
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'admin' }]);
+    if (url.pathname === '/rest/v1/fish') return response(200, [{ id: 4, product: 'salmon' }]);
+    throw new Error(`Unexpected path ${url.pathname}`);
+  };
+  session();
+
+  assert.deepEqual(await getInventory('fish'), [{ id: 4, product: 'salmon' }]);
+  for (const table of ['accounts', 'toString', 'constructor', '__proto__']) {
+    const requestCount = requests.length;
+    await assert.rejects(() => getInventory(table), /Неизвестный склад/);
+    assert.equal(requests.length, requestCount);
+  }
+  assert.equal(requests.filter(({ url }) => url.pathname === '/rest/v1/accounts').length, 0);
+});
+
+test('signOut clears the local session even when logout cannot reach Supabase', async () => {
+  session();
+  responder = () => {
+    throw new TypeError('offline');
+  };
+
+  await signOut();
+  assert.deepEqual(storage.entries(), []);
+});
+
+test('role paths cover exactly the recognized roles', () => {
+  assert.deepEqual(rolePaths, {
+    cook: '/pages/workers/cook/index.html',
+    manager: '/pages/workers/manager/index.html',
+    admin: '/pages/workers/admin/index.html'
+  });
+});

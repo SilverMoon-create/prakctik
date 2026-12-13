@@ -1,0 +1,196 @@
+import { supabaseRequest } from './supabase.js';
+
+const sessionKey = 'marea.worker.session';
+const roles = new Set(['cook', 'manager', 'admin']);
+const inventoryPaths = {
+  'food-storage': '/rest/v1/food-storage?select=*',
+  fish: '/rest/v1/fish?select=*'
+};
+const authFailureStatuses = new Set([400, 401, 403]);
+
+export const rolePaths = Object.freeze({
+  cook: '/pages/workers/cook/index.html',
+  manager: '/pages/workers/manager/index.html',
+  admin: '/pages/workers/admin/index.html'
+});
+
+function storage() {
+  try {
+    const value = globalThis.sessionStorage;
+    return value && typeof value.getItem === 'function' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function isSession(value) {
+  return value && typeof value === 'object'
+    && typeof value.access_token === 'string' && value.access_token.length > 0
+    && typeof value.refresh_token === 'string' && value.refresh_token.length > 0
+    && typeof value.expires_at === 'number' && Number.isFinite(value.expires_at);
+}
+
+function clearSession() {
+  try {
+    storage()?.removeItem(sessionKey);
+  } catch {
+    // A blocked storage must not make a failed session usable.
+  }
+}
+
+function readSession() {
+  const value = storage();
+  if (!value) return null;
+  try {
+    const session = JSON.parse(value.getItem(sessionKey));
+    if (isSession(session)) return session;
+  } catch {
+    // Treat corrupted browser storage as no session.
+  }
+  clearSession();
+  return null;
+}
+
+function sessionFrom(response) {
+  const expiresAt = Number(response?.expires_at ?? (Date.now() / 1000) + Number(response?.expires_in));
+  const session = {
+    access_token: response?.access_token,
+    refresh_token: response?.refresh_token,
+    expires_at: expiresAt
+  };
+  return isSession(session) ? session : null;
+}
+
+function saveSession(session) {
+  try {
+    storage()?.setItem(sessionKey, JSON.stringify(session));
+    return readSession() !== null;
+  } catch {
+    return false;
+  }
+}
+
+function isAuthFailure(error) {
+  return authFailureStatuses.has(error?.status);
+}
+
+async function refreshSession(session) {
+  try {
+    const refreshed = sessionFrom(await supabaseRequest('/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+      body: { refresh_token: session.refresh_token }
+    }));
+    if (!refreshed || !saveSession(refreshed)) {
+      clearSession();
+      return null;
+    }
+    return refreshed;
+  } catch (error) {
+    if (isAuthFailure(error)) clearSession();
+    return null;
+  }
+}
+
+async function activeSession() {
+  const session = readSession();
+  if (!session) return null;
+  return session.expires_at <= Date.now() / 1000 ? refreshSession(session) : session;
+}
+
+function isAuthUser(user) {
+  return user && typeof user === 'object'
+    && typeof user.id === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(user.id);
+}
+
+async function workerFor(session) {
+  let user;
+  try {
+    user = await supabaseRequest('/auth/v1/user', { accessToken: session.access_token });
+  } catch (error) {
+    if (isAuthFailure(error)) clearSession();
+    return null;
+  }
+  if (!isAuthUser(user)) {
+    clearSession();
+    return null;
+  }
+
+  let profiles;
+  try {
+    profiles = await supabaseRequest(`/rest/v1/worker_profiles?user_id=eq.${encodeURIComponent(user.id)}&select=role`, {
+      accessToken: session.access_token
+    });
+  } catch (error) {
+    if (isAuthFailure(error)) clearSession();
+    return null;
+  }
+  const role = Array.isArray(profiles) && profiles.length === 1 ? profiles[0]?.role : null;
+  if (!roles.has(role)) {
+    clearSession();
+    return null;
+  }
+  return { user, role };
+}
+
+export async function signIn(email, password) {
+  if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
+    throw new Error('Введите почту и пароль.');
+  }
+
+  let session;
+  try {
+    session = sessionFrom(await supabaseRequest('/auth/v1/token?grant_type=password', {
+      method: 'POST',
+      body: { email: email.trim(), password }
+    }));
+  } catch {
+    throw new Error('Не удалось войти. Проверьте почту и пароль.');
+  }
+  if (!session || !saveSession(session)) {
+    clearSession();
+    throw new Error('Не удалось сохранить защищённый сеанс.');
+  }
+
+  const worker = await workerFor(session);
+  if (!worker) {
+    clearSession();
+    throw new Error('Для этой учётной записи нет доступа к складу.');
+  }
+  return worker;
+}
+
+export async function getWorker() {
+  const session = await activeSession();
+  return session ? workerFor(session) : null;
+}
+
+export async function signOut() {
+  const session = readSession();
+  clearSession();
+  if (!session) return;
+  try {
+    await supabaseRequest('/auth/v1/logout', {
+      method: 'POST',
+      accessToken: session.access_token
+    });
+  } catch {
+    // Local sign-out is complete even if the network is unavailable.
+  }
+}
+
+export async function getInventory(table) {
+  if (!Object.hasOwn(inventoryPaths, table)) throw new Error('Неизвестный склад.');
+  const path = inventoryPaths[table];
+
+  const session = await activeSession();
+  if (!session || !await workerFor(session)) throw new Error('Требуется авторизация.');
+  try {
+    const rows = await supabaseRequest(path, { accessToken: session.access_token });
+    if (!Array.isArray(rows)) throw new Error('Сервер вернул неверные данные.');
+    return rows;
+  } catch (error) {
+    if (isAuthFailure(error)) clearSession();
+    throw new Error('Не удалось получить данные склада.');
+  }
+}
