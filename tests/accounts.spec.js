@@ -19,6 +19,9 @@ async function administrator(page) {
   await page.goto('/pages/workers/admin/index.html');
   const form = page.locator('#account-form');
   await expect(form).toBeVisible();
+  await page.getByRole('link', { name: 'Добавить аккаунт' }).click();
+  await expect(page).toHaveURL(/#accounts-title$/);
+  await expect(form.getByRole('button', { name: 'Создать аккаунт' })).toBeVisible();
   await form.getByLabel('Электронная почта').fill(account.email);
   await form.getByLabel('Пароль', { exact: true }).fill(account.password);
   await form.getByLabel('Роль', { exact: true }).selectOption(account.role);
