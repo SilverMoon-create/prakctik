@@ -182,7 +182,56 @@ test('role paths cover exactly the recognized roles', () => {
   });
 });
 
-const { saveInventory } = await import('../shared/js/auth.js');
+const { saveInventory, deleteInventory } = await import('../shared/js/auth.js');
+
+test('inventory deletion targets exactly one UUID and uses the worker session', async () => {
+  session();
+  let role = 'cook';
+  responder = ({ url, options }) => {
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role }]);
+    assert.equal(options.method, 'DELETE');
+    assert.equal(options.headers.Authorization, 'Bearer access-token');
+    assert.equal(options.headers.Prefer, 'return=representation');
+    assert.equal(url.searchParams.get('inventory_id'), `eq.${userId}`);
+    assert.equal(url.searchParams.get('select'), 'inventory_id');
+    assert.equal(options.body, undefined);
+    return response(200, [{ inventory_id: userId }]);
+  };
+  await deleteInventory('fish', userId);
+  role = 'manager';
+  await deleteInventory('food-storage', userId);
+  role = 'admin';
+  await assert.rejects(deleteInventory('fish', userId), /только повар и менеджер/);
+  assert.equal(requests.filter(r => r.options.method === 'DELETE').length, 2);
+});
+
+test('inventory deletion rejects invalid targets and missing authorization before DELETE', async () => {
+  for (const id of [null, undefined, '', '1', '1&inventory_id=not.is.null']) {
+    await assert.rejects(deleteInventory('fish', id), /идентификатор/);
+  }
+  for (const table of ['accounts', 'constructor', '__proto__']) {
+    await assert.rejects(deleteInventory(table, userId), /Неизвестный склад/);
+  }
+  await assert.rejects(deleteInventory('fish', userId), /только повар и менеджер/);
+  assert.equal(requests.length, 0);
+});
+
+test('inventory deletion does not claim success for RLS-hidden, absent or failed rows', async () => {
+  session();
+  let result = response(200, []);
+  responder = ({ url }) => {
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'manager' }]);
+    return result;
+  };
+  for (const body of [[], null, [{ inventory_id: 'wrong-id' }], [{ inventory_id: userId }, { inventory_id: userId }]]) {
+    result = response(200, body);
+    await assert.rejects(deleteInventory('fish', userId), /не подтверждено/);
+  }
+  result = response(403, { code: '42501' });
+  await assert.rejects(deleteInventory('fish', userId), { status: 403 });
+});
 test('inventory writes map fields, use stable IDs, and require a food worker role', async () => {
   session();
   let role = 'cook';

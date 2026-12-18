@@ -216,6 +216,24 @@ export async function saveInventory(table, { product, date, amount }, id = null)
   if (!Array.isArray(rows) || rows.length !== 1) throw new Error('Запись не сохранена. Обновите страницу и проверьте права доступа.');
 }
 
+export async function deleteInventory(table, id) {
+  if (!Object.hasOwn(inventoryPaths, table)) throw new Error('Неизвестный склад.');
+  if (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) {
+    throw new Error('Для удаления нужен корректный идентификатор записи. Проверьте миграцию food-operations.sql.');
+  }
+  const session = await activeSession();
+  const worker = session && await workerFor(session);
+  if (!worker || !['cook', 'manager'].includes(worker.role)) {
+    throw new Error('Удалять продукты могут только повар и менеджер.');
+  }
+  const rows = await supabaseRequest(`${inventoryPaths[table].path}?inventory_id=eq.${encodeURIComponent(id)}&select=inventory_id`, {
+    method: 'DELETE', accessToken: session.access_token, prefer: 'return=representation',
+  });
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.inventory_id !== id) {
+    throw new Error('Удаление не подтверждено. Обновите склад и проверьте права доступа.');
+  }
+}
+
 export async function createAccount({ email, password, role }) {
   const session = await activeSession();
   const worker = session && await workerFor(session);

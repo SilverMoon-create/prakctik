@@ -8,7 +8,7 @@
 .auth-card form { margin-top: 28px; }
 .form-status { margin: 18px 0 0; padding: 12px; border-left: 3px solid var(--coral); background: #f4ddd2; font-size: 13px; line-height: 1.5; }
 .worker-status { width: min(1280px, calc(100% - 112px)); margin: 28px auto; color: var(--muted); font-size: 14px; }
-.worker-actions { display: flex; justify-content: flex-end; margin-top: 18px; }
+.worker-actions { display: flex; flex-wrap: wrap; gap: 24px; justify-content: flex-end; margin-top: 18px; }
 .worker-error { color: #812f1c; }
 .worker-shell { padding-block: 48px 80px; }
 .worker-header { display: flex; align-items: start; justify-content: space-between; gap: 28px; padding-bottom: 42px; border-bottom: 1px solid var(--line); }
@@ -43,5 +43,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .inventory-form small { color: var(--muted); line-height: 1.5; }
 .form-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; grid-column: 1 / -1; }
 .operation-status { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.inventory-row-actions .text-link + .text-link { margin-left: 20px; }
+.delete-product { color: #812f1c; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 650px) { .inventory-form { grid-template-columns: 1fr; padding: 16px; } }

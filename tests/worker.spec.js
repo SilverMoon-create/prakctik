@@ -155,6 +155,167 @@ test('admin creates accounts without exposing the secret or changing their sessi
   await expect(page.locator('[data-inventory]')).toHaveCount(0);
 });
 
+for (const role of ['cook', 'manager']) {
+  test(`${role}: новая запись получает дату и кнопка отменяет редактирование`, async ({ page }) => {
+    await signedIn(page, role, {
+      fish: [{ inventory_id: userId, product: 'Лосось', date_of_reg: '2026-01-01', 'ammount-kg': 2 }],
+      food: [{ inventory_id: userId, product: 'Лайм', 'date-reg': '2026-01-01', ammount_kg: 3 }],
+    });
+    await page.goto(`/pages/workers/${role}/index.html`);
+    await expect(page.locator('[data-role]')).toBeVisible();
+    const today = await page.evaluate(() => {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    });
+    const form = page.locator('[data-inventory]').first();
+    await expect(form.getByLabel('Дата регистрации')).toHaveValue(today);
+    await form.locator('..').getByRole('button', { name: 'Изменить' }).click();
+    await expect(form.getByLabel('Продукт', { exact: true })).not.toHaveValue('');
+    await page.getByRole('link', { name: 'Добавить продукт', exact: true }).click();
+    await expect(form.getByLabel('Продукт', { exact: true })).toBeFocused();
+    await expect(form.getByLabel('Продукт', { exact: true })).toHaveValue('');
+    await expect(form.getByLabel('Дата регистрации')).toHaveValue(today);
+    await expect(form).not.toHaveAttribute('data-id');
+    await expect(form.getByRole('button', { name: 'Добавить запись' })).toBeVisible();
+  });
+}
+
+test('при ошибке списка можно добавить продукт и повторить загрузку', async ({ page }) => {
+  await signedIn(page, 'manager');
+  let failed = true;
+  const rows = [];
+  await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/food-storage?**', async route => {
+    if (route.request().method() === 'POST') {
+      rows.push({ inventory_id: userId, ...route.request().postDataJSON() });
+      await route.fulfill({ json: [rows.at(-1)] });
+    } else if (failed) await route.fulfill({ status: 500, json: {} });
+    else await route.fulfill({ json: rows });
+  });
+  await page.goto('/pages/workers/manager/index.html');
+  await expect(page.locator('#worker-error')).toBeVisible();
+  const form = page.locator('[data-inventory="food-storage"]');
+  await expect(form).toBeVisible();
+  await form.getByLabel('Продукт', { exact: true }).fill('Авокадо');
+  await form.getByLabel('Количество, кг').fill('2.5');
+  await form.getByRole('button', { name: 'Добавить запись' }).click();
+  await expect(form.getByRole('status')).toContainText('Запись сохранена, но список не обновился');
+  expect(rows).toHaveLength(1);
+  failed = false;
+  await page.getByRole('button', { name: 'Обновить склад' }).click();
+  await expect(page.locator('#worker-error')).toBeHidden();
+  await expect(page.locator('#food-storage-body')).toContainText('Авокадо');
+  expect(rows).toHaveLength(1);
+});
+
+test('обновление склада сохраняет незавершённый ввод продукта', async ({ page }) => {
+  await signedIn(page, 'manager');
+  await page.goto('/pages/workers/manager/index.html');
+  const form = page.locator('[data-inventory="food-storage"]');
+  await expect(form).toBeVisible();
+  await form.getByLabel('Продукт', { exact: true }).fill('Лайм');
+  await form.getByLabel('Количество, кг').fill('1.25');
+  await page.getByRole('button', { name: 'Обновить склад' }).click();
+  await expect(page.getByRole('button', { name: 'Обновить склад' })).toBeEnabled();
+  await expect(form.getByLabel('Продукт', { exact: true })).toHaveValue('Лайм');
+  await expect(form.getByLabel('Количество, кг')).toHaveValue('1.25');
+});
+
+for (const role of ['cook', 'manager']) {
+  test(`${role}: удаление требует подтверждения и очищает выбранную запись`, async ({ page }, testInfo) => {
+    await signedIn(page, role);
+    const rows = {
+      fish: [{ inventory_id: userId, product: 'Тунец', date_of_reg: '2026-12-18', 'ammount-kg': 2 }],
+      'food-storage': [{ inventory_id: userId, product: 'Лайм', 'date-reg': '2026-12-18', ammount_kg: 1 }],
+    };
+    const deletes = [];
+    await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/*?**', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const table = url.pathname.split('/').at(-1);
+      if (!Object.hasOwn(rows, table)) return route.fallback();
+      if (request.method() === 'DELETE') {
+        expect(url.searchParams.get('inventory_id')).toBe(`eq.${userId}`);
+        deletes.push(table);
+        rows[table] = [];
+        return route.fulfill({ json: [{ inventory_id: userId }] });
+      }
+      return route.fulfill({ json: rows[table] });
+    });
+    await page.goto(`/pages/workers/${role}/index.html`);
+    await expect(page.locator('[data-role]')).toBeVisible();
+    if (role === 'manager' && testInfo.project.name === 'desktop') {
+      await page.screenshot({ path: 'test-results/inventory-delete-desktop.png', fullPage: true });
+    }
+    for (const table of ['fish', 'food-storage']) {
+      const body = page.locator(`#${table}-body`);
+      const form = page.locator(`[data-inventory="${table}"]`);
+      page.once('dialog', async dialog => {
+        expect(dialog.message()).toContain('нельзя отменить');
+        await dialog.dismiss();
+      });
+      await body.getByRole('button', { name: /Удалить продукт/ }).click();
+      await expect(body.getByRole('button', { name: /Удалить продукт/ })).toBeEnabled();
+      expect(deletes).not.toContain(table);
+      await body.getByRole('button', { name: 'Изменить' }).click();
+      page.once('dialog', dialog => dialog.accept());
+      await body.getByRole('button', { name: /Удалить продукт/ }).click();
+      await expect(form.getByRole('status')).toHaveText('Продукт удалён.');
+      await expect(body).toContainText('Записей пока нет.');
+      await expect(form).not.toHaveAttribute('data-id');
+      await expect(form.getByLabel('Продукт', { exact: true })).toHaveValue('');
+    }
+    expect(deletes).toEqual(['fish', 'food-storage']);
+  });
+}
+
+for (const code of [200, 403]) {
+  test(`неподтверждённое удаление (${code}) сохраняет строку и позволяет повторить`, async ({ page }) => {
+    await signedIn(page, 'manager', { fish: [{ inventory_id: userId, product: 'Тунец' }] });
+    await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/fish?**', route => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      return route.fulfill({ status: code, json: code === 200 ? [] : {} });
+    });
+    await page.goto('/pages/workers/manager/index.html');
+    page.once('dialog', dialog => dialog.accept());
+    const button = page.locator('#fish-body').getByRole('button', { name: /Удалить продукт/ });
+    await button.click();
+    await expect(page.locator('[data-inventory="fish"]').getByRole('status')).toContainText('Не удалось удалить');
+    await expect(button).toBeEnabled();
+    await expect(page.locator('#fish-body')).toContainText('Тунец');
+  });
+}
+
+test('администратор не видит удаление', async ({ page }) => {
+  await signedIn(page, 'admin', { fish: [{ product: 'Тунец' }] });
+  await page.goto('/pages/workers/admin/index.html');
+  await expect(page.locator('[data-role]')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Удалить продукт/ })).toHaveCount(0);
+});
+
+test('записи без UUID нельзя удалить', async ({ page }) => {
+  await signedIn(page, 'cook', { fish: [{ product: 'Тунец' }] });
+  await page.goto('/pages/workers/cook/index.html');
+  await expect(page.getByRole('button', { name: /Удалить продукт/ })).toBeDisabled();
+});
+
+test('удаление с ошибкой обновления не предлагает повторно удалять запись', async ({ page }) => {
+  await signedIn(page, 'manager', { fish: [{ inventory_id: userId, product: 'Тунец' }] });
+  let deleted = false;
+  await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/fish?**', route => {
+    if (route.request().method() === 'DELETE') {
+      deleted = true;
+      return route.fulfill({ json: [{ inventory_id: userId }] });
+    }
+    if (deleted) return route.fulfill({ status: 500, json: {} });
+    return route.fallback();
+  });
+  await page.goto('/pages/workers/manager/index.html');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: /Удалить продукт/ }).click();
+  await expect(page.locator('[data-inventory="fish"]').getByRole('status')).toContainText('Продукт удалён, но список не обновился');
+  await expect(page.locator('#fish-body')).not.toContainText('Тунец');
+});
+
 test('failed inventory save retains entered values for retry', async ({ page }) => {
   await signedIn(page, 'cook');
   await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/fish?**', route => {
