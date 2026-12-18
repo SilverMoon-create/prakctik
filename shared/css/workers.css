@@ -35,3 +35,13 @@ tbody tr:last-child td { border-bottom: 0; }
   .worker-header .text-link { margin-top: 4px; }
   th, td { padding: 14px; }
 }
+
+.inventory-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; padding: 22px; margin-bottom: 22px; border: 1px solid var(--line); background: var(--coconut); }
+.inventory-form label { display: grid; align-content: start; gap: 8px; font-size: 14px; }
+.password-field, .role-field { display: grid; align-content: start; gap: 8px; }
+.inventory-form input, .inventory-form select { width: 100%; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 0; background: white; color: var(--ink); font: inherit; }
+.inventory-form small { color: var(--muted); line-height: 1.5; }
+.form-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; grid-column: 1 / -1; }
+.operation-status { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 650px) { .inventory-form { grid-template-columns: 1fr; padding: 16px; } }

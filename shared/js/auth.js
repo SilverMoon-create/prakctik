@@ -3,8 +3,8 @@ import { supabaseRequest } from './supabase.js';
 const sessionKey = 'marea.worker.session';
 const roles = new Set(['cook', 'manager', 'admin']);
 const inventoryPaths = {
-  'food-storage': '/rest/v1/food-storage?select=*',
-  fish: '/rest/v1/fish?select=*'
+  'food-storage': { path: '/rest/v1/food-storage', fields: { product: 'product', date: 'date-reg', amount: 'ammount_kg' } },
+  fish: { path: '/rest/v1/fish', fields: { product: 'product', date: 'date_of_reg', amount: 'ammount-kg' } }
 };
 const authFailureStatuses = new Set([400, 401, 403]);
 
@@ -181,7 +181,7 @@ export async function signOut() {
 
 export async function getInventory(table) {
   if (!Object.hasOwn(inventoryPaths, table)) throw new Error('Неизвестный склад.');
-  const path = inventoryPaths[table];
+  const path = `${inventoryPaths[table].path}?select=*`;
 
   const session = await activeSession();
   if (!session || !await workerFor(session)) throw new Error('Требуется авторизация.');
@@ -193,4 +193,39 @@ export async function getInventory(table) {
     if (isAuthFailure(error)) clearSession();
     throw new Error('Не удалось получить данные склада.');
   }
+}
+
+export async function saveInventory(table, { product, date, amount }, id = null) {
+  if (!Object.hasOwn(inventoryPaths, table)) throw new Error('Неизвестный склад.');
+  if (typeof product !== 'string' || !product.trim() || product.trim().length > 200
+    || typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0 || amount >= 1e9
+    || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date
+    || (id !== null && (typeof id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)))) {
+    throw new Error('Проверьте название, дату и количество (от 0 до 999999999 кг).');
+  }
+  const session = await activeSession();
+  const worker = session && await workerFor(session);
+  if (!worker || !['cook', 'manager'].includes(worker.role)) throw new Error('Изменять склад могут только повар и менеджер.');
+  const { path, fields } = inventoryPaths[table];
+  const body = { [fields.product]: product.trim(), [fields.date]: date, [fields.amount]: amount };
+  const rows = await supabaseRequest(`${path}?select=inventory_id${id === null ? '' : `&inventory_id=eq.${encodeURIComponent(id)}`}`, {
+    method: id === null ? 'POST' : 'PATCH', accessToken: session.access_token, body,
+    prefer: 'return=representation',
+  });
+  if (!Array.isArray(rows) || rows.length !== 1) throw new Error('Запись не сохранена. Обновите страницу и проверьте права доступа.');
+}
+
+export async function createAccount({ email, password, role }) {
+  const session = await activeSession();
+  const worker = session && await workerFor(session);
+  if (worker?.role !== 'admin') throw new Error('Требуется роль администратора.');
+  const response = await fetch('/api/accounts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+    body: JSON.stringify({ email, password, role }),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(result?.message ?? 'Не удалось создать аккаунт.');
+  return result;
 }

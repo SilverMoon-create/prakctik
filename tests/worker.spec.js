@@ -104,3 +104,69 @@ test('ошибка загрузки склада оставляет кнопку
   await expect(page.locator('#worker-error')).toBeVisible();
   await expect(page.getByRole('button', { name: /Выйти/ })).toBeVisible();
 });
+
+for (const role of ['cook', 'manager']) {
+  test(`${role} добавляет и изменяет рыбу и запасы`, async ({ page }) => {
+    await signedIn(page, role);
+    const writes = [];
+    const rows = { fish: [], 'food-storage': [] };
+    await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/*?**', async (route) => {
+      const request = route.request();
+      const table = new URL(request.url()).pathname.split('/').at(-1);
+      if (!Object.hasOwn(rows, table)) return route.fallback();
+      if (request.method() !== 'GET') {
+        const row = { inventory_id: userId, ...request.postDataJSON() };
+        rows[table] = [row];
+        writes.push({ method: request.method(), table, row });
+        await route.fulfill({ json: [row] });
+      } else await route.fulfill({ json: rows[table] });
+    });
+    await page.goto(`/pages/workers/${role}/index.html`);
+    for (const table of ['fish', 'food-storage']) {
+      const form = page.locator(`[data-inventory="${table}"]`);
+      await form.getByLabel('Продукт', { exact: true }).fill('Тунец');
+      await form.getByLabel('Дата регистрации').fill('2026-12-15');
+      await form.getByLabel('Количество, кг').fill('3.5');
+      await form.getByRole('button', { name: 'Добавить запись' }).click();
+      await expect(form.getByRole('status')).toHaveText('Запись сохранена.');
+      await page.locator(`#${table}-body`).getByRole('button', { name: 'Изменить' }).click();
+      await form.getByLabel('Количество, кг').fill('1');
+      await form.getByRole('button', { name: 'Сохранить изменения' }).click();
+      await expect(form.getByRole('status')).toHaveText('Запись сохранена.');
+    }
+    expect(writes.map(w => [w.table, w.method])).toEqual([['fish', 'POST'], ['fish', 'PATCH'], ['food-storage', 'POST'], ['food-storage', 'PATCH']]);
+  });
+}
+
+test('admin creates accounts without exposing the secret or changing their session', async ({ page }) => {
+  await signedIn(page, 'admin');
+  await page.route('**/api/accounts', async route => {
+    expect(route.request().headers().authorization).toBe('Bearer test-access');
+    expect(route.request().postDataJSON()).toEqual({ email: 'new@example.test', password: 'test-password-123', role: 'manager' });
+    await route.fulfill({ status: 201, json: { email: 'new@example.test', role: 'manager' } });
+  });
+  await page.goto('/pages/workers/admin/index.html');
+  await page.getByLabel('Электронная почта').fill('new@example.test');
+  await page.getByLabel('Пароль', { exact: true }).fill('test-password-123');
+  await page.getByLabel('Роль', { exact: true }).selectOption('manager');
+  await page.getByRole('button', { name: 'Создать аккаунт' }).click();
+  await expect(page.locator('#account-form').getByRole('status')).toContainText('new@example.test');
+  await expect(page.getByLabel('Пароль', { exact: true })).toHaveValue('');
+  await expect(page.locator('[data-inventory]')).toHaveCount(0);
+});
+
+test('failed inventory save retains entered values for retry', async ({ page }) => {
+  await signedIn(page, 'cook');
+  await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/fish?**', route => {
+    return route.request().method() === 'POST' ? route.fulfill({ status: 403, json: {} }) : route.fulfill({ json: [] });
+  });
+  await page.goto('/pages/workers/cook/index.html');
+  const form = page.locator('[data-inventory="fish"]');
+  await form.getByLabel('Продукт', { exact: true }).fill('Тунец');
+  await form.getByLabel('Дата регистрации').fill('2026-12-15');
+  await form.getByLabel('Количество, кг').fill('1');
+  await form.getByRole('button', { name: 'Добавить запись' }).click();
+  await expect(form.getByRole('status')).toContainText('Не удалось сохранить');
+  await expect(form.getByLabel('Продукт', { exact: true })).toHaveValue('Тунец');
+  await expect(form.getByRole('button', { name: 'Добавить запись' })).toBeEnabled();
+});

@@ -120,3 +120,15 @@ test('некорректный или занятый порт даёт поня�
     assert.match(result.stderr, /PORT должен быть|уже занят/);
   }
 });
+
+test('account endpoint rejects foreign origins, missing auth, malformed JSON and oversized bodies', async () => {
+  const send = (body, headers = {}) => fetch(`${baseURL}/api/accounts`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body,
+  });
+  assert.equal((await send('{}', { Origin: 'https://other.example' })).status, 403);
+  assert.equal((await send('{}')).status, 401);
+  assert.equal((await send('{', { Authorization: 'Bearer test' })).status, 400);
+  assert.equal((await send(JSON.stringify({ value: 'x'.repeat(5000) }), { Authorization: 'Bearer test' })).status, 413);
+  assert.equal((await send('{}', { 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await fetch(`${baseURL}/scripts/accounts.js`)).status, 404);
+});

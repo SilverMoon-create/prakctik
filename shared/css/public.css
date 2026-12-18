@@ -35,8 +35,8 @@ button { color: inherit; }
 .brand > span { font-family: var(--serif); font-size: 47px; line-height: .9; letter-spacing: -3px; }
 .brand-caption { display: block; margin-top: 10px; font-family: Arial, Helvetica, sans-serif; font-size: 8px; font-weight: 600; letter-spacing: 1.75px; }
 .navigation { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 12px 30px; font-size: 13px; }
-.navigation > a { padding-block: 15px; }
-.navigation > a:hover, .text-link:hover { color: var(--coral); }
+.navigation > a:not(.button) { padding-block: 15px; }
+.navigation > a:not(.button):hover, .text-link:hover { color: var(--coral); }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 32px; min-height: 53px; padding: 16px 25px; border: 1px solid var(--forest); border-radius: 2px; background: var(--forest); color: var(--coconut); font-size: 13px; font-weight: 600; transition: background .18s, transform .18s; }
 .button:hover { background: #285648; transform: translateY(-2px); }
 .button span, .text-link span { font-size: 19px; font-weight: 400; }

@@ -41,7 +41,7 @@ test('публичные страницы находятся отдельно, �
     for (const target of files) assert.ok(navigation.includes(`href="${target}"`));
     assert.match(navigation, new RegExp(`href="${file.replace('.', '\\.')}" aria-current="page"`));
     assert.equal([...navigation.matchAll(/aria-current="page"/g)].length, 1);
-    assert.doesNotMatch(navigation, /Вход для сотрудников/);
+    assert.match(navigation, /<a class="button button-small" href="\/pages\/auth\/login\.html">Вход для сотрудников/);
     assert.match(html, /<a class="staff-entry" href="\/pages\/auth\/login\.html">Вход для сотрудников<\/a>/);
     assert.equal(html.match(/<dialog\b[\s\S]*?<\/dialog>/)[0], homeDialog);
     titles.push(html.match(/<title>([^<]+)<\/title>/)[1]);

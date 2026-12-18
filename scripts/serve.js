@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { createWorkerAccount } from './accounts.js';
 
 const root = new URL('../', import.meta.url);
 const port = Number(process.env.PORT ?? 5173);
@@ -47,6 +48,37 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 }
 
 const server = createServer(async (request, response) => {
+  if (request.url === '/api/accounts' && request.method === 'POST') {
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    response.setHeader('Cache-Control', 'no-store');
+    try {
+      if (request.headers.origin && request.headers.origin !== (process.env.APP_ORIGIN ?? `http://${request.headers.host}`)) {
+        throw Object.assign(new Error('Недопустимый источник запроса.'), { status: 403 });
+      }
+      if (!request.headers['content-type']?.startsWith('application/json')) {
+        throw Object.assign(new Error('Требуется JSON.'), { status: 415 });
+      }
+      const token = request.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+      if (!token) throw Object.assign(new Error('Требуется авторизация.'), { status: 401 });
+      let size = 0;
+      const chunks = [];
+      for await (const chunk of request) {
+        size += chunk.length;
+        if (size > 4096) throw Object.assign(new Error('Слишком большой запрос.'), { status: 413 });
+        chunks.push(chunk);
+      }
+      let input;
+      try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+      catch { throw Object.assign(new Error('Некорректный JSON.'), { status: 400 }); }
+      const account = await createWorkerAccount(token, input);
+      response.writeHead(201);
+      response.end(JSON.stringify(account));
+    } catch (error) {
+      response.writeHead(error.status ?? 502);
+      response.end(JSON.stringify({ message: error.status ? error.message : 'Сервис аккаунтов недоступен. Проверьте аккаунт в Supabase перед повтором.' }));
+    }
+    return;
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405, { Allow: 'GET, HEAD' });
     response.end();

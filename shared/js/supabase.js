@@ -1,8 +1,9 @@
 export const supabaseUrl = 'https://mipubrjrsuioofhopfki.supabase.co';
 export const supabasePublishableKey = 'sb_publishable_66dpqc8sbCB0rRTcvTV5iA_dy-ONdC7';
 
-export async function supabaseRequest(path, { method = 'GET', accessToken, body } = {}) {
+export async function supabaseRequest(path, { method = 'GET', accessToken, body, prefer } = {}) {
   const headers = { apikey: supabasePublishableKey };
+  if (prefer) headers.Prefer = prefer;
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 

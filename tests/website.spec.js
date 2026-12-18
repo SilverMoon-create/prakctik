@@ -52,6 +52,18 @@ for (const [file, heading] of sitePages) {
   });
 }
 
+test('кнопка входа сотрудников доступна на каждой публичной странице', async ({ page }, testInfo) => {
+  for (const [file] of sitePages) {
+    await page.goto(`/${file}`);
+    if (testInfo.project.name === 'mobile') await page.locator('.nav-toggle').click();
+    const login = page.locator('#primary-navigation').getByRole('link', { name: 'Вход для сотрудников' });
+    await expect(login).toBeVisible();
+    await login.click();
+    await expect(page).toHaveURL(/\/pages\/auth\/login\.html$/);
+    await expect(page.getByRole('heading', { name: 'Вход в рабочее пространство' })).toBeVisible();
+  }
+});
+
 test('фильтры показывают нужные блюда и объявляют количество', async ({ page }) => {
   await page.goto('/menu.html');
   const cases = [['starters', 4], ['seafood', 6], ['garden', 3], ['sweets', 3], ['drinks', 4], ['all', 20]];
@@ -212,7 +224,7 @@ test('все страницы доступны без JavaScript на узком
       await page.goto(`${baseURL}/${file}`);
       await expect(page.getByRole('heading', { level: 1 })).toContainText(heading);
       await expect(page.locator('#primary-navigation')).toBeVisible();
-      await expect(page.locator('#primary-navigation a')).toHaveCount(4);
+      await expect(page.locator('#primary-navigation a')).toHaveCount(5);
       await expect(page.locator('[data-reserve]:visible')).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (file === 'menu.html') {

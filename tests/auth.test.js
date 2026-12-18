@@ -181,3 +181,40 @@ test('role paths cover exactly the recognized roles', () => {
     admin: '/pages/workers/admin/index.html'
   });
 });
+
+const { saveInventory } = await import('../shared/js/auth.js');
+test('inventory writes map fields, use stable IDs, and require a food worker role', async () => {
+  session();
+  let role = 'cook';
+  responder = ({ url, options }) => {
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role }]);
+    assert.equal(options.headers.Prefer, 'return=representation');
+    return response(200, [{ inventory_id: userId }]);
+  };
+  const item = { product: ' Тунец ', date: '2026-12-15', amount: 2.5 };
+  await saveInventory('fish', item);
+  assert.equal(requests.at(-1).options.method, 'POST');
+  assert.deepEqual(JSON.parse(requests.at(-1).options.body), { product: 'Тунец', date_of_reg: item.date, 'ammount-kg': 2.5 });
+  await saveInventory('food-storage', item, userId);
+  assert.equal(requests.at(-1).options.method, 'PATCH');
+  assert.equal(requests.at(-1).url.searchParams.get('inventory_id'), `eq.${userId}`);
+  assert.deepEqual(JSON.parse(requests.at(-1).options.body), { product: 'Тунец', 'date-reg': item.date, ammount_kg: 2.5 });
+  role = 'admin';
+  await assert.rejects(saveInventory('fish', item), /только повар и менеджер/);
+});
+test('inventory validation rejects invalid fields, missing rows, and injection IDs', async () => {
+  const valid = { product: 'Тунец', date: '2026-12-15', amount: 0 };
+  for (const change of [{ product: ' ' }, { amount: -1 }, { amount: Infinity }, { date: '2026-02-30' }]) {
+    await assert.rejects(saveInventory('fish', { ...valid, ...change }));
+  }
+  await assert.rejects(saveInventory('fish', valid, '1&other=eq.x'));
+  assert.equal(requests.length, 0);
+  session();
+  responder = ({ url }) => {
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'manager' }]);
+    return response(200, []);
+  };
+  await assert.rejects(saveInventory('fish', valid, userId), /не сохранена/);
+});
