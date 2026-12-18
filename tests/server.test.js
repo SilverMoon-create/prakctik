@@ -19,7 +19,7 @@ before(async () => {
   entry = join(fixture, 'scripts', 'serve.js');
   server = spawn(process.execPath, [entry], {
     cwd: tmpdir(),
-    env: { ...process.env, PORT: '0' },
+    env: { ...process.env, PORT: '0', SUPABASE_SECRET_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   baseURL = await new Promise((resolve, reject) => {
@@ -131,4 +131,8 @@ test('account endpoint rejects foreign origins, missing auth, malformed JSON and
   assert.equal((await send(JSON.stringify({ value: 'x'.repeat(5000) }), { Authorization: 'Bearer test' })).status, 413);
   assert.equal((await send('{}', { 'Content-Type': 'text/plain' })).status, 415);
   assert.equal((await fetch(`${baseURL}/scripts/accounts.js`)).status, 404);
+  const unconfigured = await send('{}', { Authorization: 'Bearer test' });
+  assert.equal(unconfigured.status, 503);
+  assert.equal(unconfigured.headers.get('cache-control'), 'no-store');
+  assert.match((await unconfigured.json()).message, /SUPABASE_SECRET_KEY.*перезапустите/);
 });

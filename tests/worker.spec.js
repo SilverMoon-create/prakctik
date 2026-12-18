@@ -110,6 +110,15 @@ for (const role of ['cook', 'manager']) {
     await signedIn(page, role);
     const writes = [];
     const rows = { fish: [], 'food-storage': [] };
+    await page.route('**/rest/v1/rpc/add_inventory', async route => {
+      const { warehouse, product_name, registration_date, quantity } = route.request().postDataJSON();
+      const row = { inventory_id: userId, product: product_name,
+        [warehouse === 'fish' ? 'date_of_reg' : 'date-reg']: registration_date,
+        [warehouse === 'fish' ? 'ammount-kg' : 'ammount_kg']: quantity };
+      rows[warehouse] = [row];
+      writes.push({ method: 'POST', table: warehouse, row });
+      await route.fulfill({ json: [{ inventory_id: userId }] });
+    });
     await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/*?**', async (route) => {
       const request = route.request();
       const table = new URL(request.url()).pathname.split('/').at(-1);
@@ -184,11 +193,13 @@ test('при ошибке списка можно добавить продук�
   await signedIn(page, 'manager');
   let failed = true;
   const rows = [];
+  await page.route('**/rest/v1/rpc/add_inventory', async route => {
+    const { product_name, registration_date, quantity } = route.request().postDataJSON();
+    rows.push({ inventory_id: userId, product: product_name, 'date-reg': registration_date, ammount_kg: quantity });
+    await route.fulfill({ json: [{ inventory_id: userId }] });
+  });
   await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/food-storage?**', async route => {
-    if (route.request().method() === 'POST') {
-      rows.push({ inventory_id: userId, ...route.request().postDataJSON() });
-      await route.fulfill({ json: [rows.at(-1)] });
-    } else if (failed) await route.fulfill({ status: 500, json: {} });
+    if (failed) await route.fulfill({ status: 500, json: {} });
     else await route.fulfill({ json: rows });
   });
   await page.goto('/pages/workers/manager/index.html');
@@ -249,16 +260,19 @@ for (const role of ['cook', 'manager']) {
     for (const table of ['fish', 'food-storage']) {
       const body = page.locator(`#${table}-body`);
       const form = page.locator(`[data-inventory="${table}"]`);
-      page.once('dialog', async dialog => {
-        expect(dialog.message()).toContain('нельзя отменить');
-        await dialog.dismiss();
-      });
       await body.getByRole('button', { name: /Удалить продукт/ }).click();
+      const dialog = page.getByRole('dialog', { name: 'Удалить продукт?' });
+      await expect(dialog).toContainText('нельзя отменить');
+      await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
       await expect(body.getByRole('button', { name: /Удалить продукт/ })).toBeEnabled();
       expect(deletes).not.toContain(table);
-      await body.getByRole('button', { name: 'Изменить' }).click();
-      page.once('dialog', dialog => dialog.accept());
       await body.getByRole('button', { name: /Удалить продукт/ }).click();
+      await page.getByRole('dialog').press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      expect(deletes).not.toContain(table);
+      await body.getByRole('button', { name: 'Изменить' }).click();
+      await body.getByRole('button', { name: /Удалить продукт/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Удалить навсегда' }).click();
       await expect(form.getByRole('status')).toHaveText('Продукт удалён.');
       await expect(body).toContainText('Записей пока нет.');
       await expect(form).not.toHaveAttribute('data-id');
@@ -276,9 +290,9 @@ for (const code of [200, 403]) {
       return route.fulfill({ status: code, json: code === 200 ? [] : {} });
     });
     await page.goto('/pages/workers/manager/index.html');
-    page.once('dialog', dialog => dialog.accept());
     const button = page.locator('#fish-body').getByRole('button', { name: /Удалить продукт/ });
     await button.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Удалить навсегда' }).click();
     await expect(page.locator('[data-inventory="fish"]').getByRole('status')).toContainText('Не удалось удалить');
     await expect(button).toBeEnabled();
     await expect(page.locator('#fish-body')).toContainText('Тунец');
@@ -310,17 +324,67 @@ test('удаление с ошибкой обновления не предла�
     return route.fallback();
   });
   await page.goto('/pages/workers/manager/index.html');
-  page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', { name: /Удалить продукт/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Удалить навсегда' }).click();
   await expect(page.locator('[data-inventory="fish"]').getByRole('status')).toContainText('Продукт удалён, но список не обновился');
   await expect(page.locator('#fish-body')).not.toContainText('Тунец');
 });
 
+test('нулевой остаток скрыт на обоих складах для каждой роли', async ({ page }) => {
+  for (const role of ['cook', 'manager', 'admin']) {
+    await signedIn(page, role, {
+      fish: [{ product: 'Нулевая рыба', 'ammount-kg': '0.000' }, { product: 'Свежая рыба', 'ammount-kg': 2 }],
+      food: [{ product: 'Нулевой лайм', ammount_kg: 0 }],
+    });
+    await page.goto(`/pages/workers/${role}/index.html`);
+    await expect(page.locator('#fish-body')).toContainText('Свежая рыба');
+    await expect(page.locator('#fish-body')).not.toContainText('Нулевая рыба');
+    await expect(page.locator('#food-storage-body')).toHaveText('Записей пока нет.');
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+});
+
+for (const table of ['fish', 'food-storage']) {
+  test(`${table}: повторное добавление суммируется, нулевой остаток исчезает`, async ({ page }) => {
+    await signedIn(page, 'cook');
+    const amountField = table === 'fish' ? 'ammount-kg' : 'ammount_kg';
+    const dateField = table === 'fish' ? 'date_of_reg' : 'date-reg';
+    const rows = [];
+    await page.route(`**/rest/v1/${table}?**`, async route => {
+      if (route.request().method() === 'PATCH') Object.assign(rows[0], route.request().postDataJSON());
+      await route.fulfill({ json: rows });
+    });
+    await page.route('**/rest/v1/rpc/add_inventory', async route => {
+      const { warehouse, product_name, registration_date, quantity } = route.request().postDataJSON();
+      expect(warehouse).toBe(table);
+      if (rows.length) rows[0][amountField] += quantity;
+      else rows.push({ inventory_id: userId, product: product_name, [dateField]: registration_date, [amountField]: quantity });
+      await route.fulfill({ json: [{ inventory_id: userId }] });
+    });
+    await page.goto('/pages/workers/cook/index.html');
+    const form = page.locator(`[data-inventory="${table}"]`);
+    const body = page.locator(`#${table}-body`);
+    for (const amount of ['2.5', '1.5']) {
+      await form.getByLabel('Продукт', { exact: true }).fill('Тунец');
+      await form.getByLabel('Дата регистрации').fill('2026-12-18');
+      await form.getByLabel('Количество, кг').fill(amount);
+      await form.getByRole('button', { name: 'Добавить запись' }).click();
+      await expect(form.getByRole('status')).toHaveText('Запись сохранена.');
+    }
+    await expect(body.locator('tr')).toHaveCount(1);
+    await expect(body.locator('td').nth(2)).toHaveText('4');
+    await body.getByRole('button', { name: 'Изменить' }).click();
+    await form.getByLabel('Количество, кг').fill('0');
+    await form.getByRole('button', { name: 'Сохранить изменения' }).click();
+    await expect(form.getByRole('status')).toContainText('Нулевые остатки скрыты');
+    await expect(body).toHaveText('Записей пока нет.');
+    expect(rows[0][amountField]).toBe(0);
+  });
+}
+
 test('failed inventory save retains entered values for retry', async ({ page }) => {
   await signedIn(page, 'cook');
-  await page.route('https://mipubrjrsuioofhopfki.supabase.co/rest/v1/fish?**', route => {
-    return route.request().method() === 'POST' ? route.fulfill({ status: 403, json: {} }) : route.fulfill({ json: [] });
-  });
+  await page.route('**/rest/v1/rpc/add_inventory', route => route.fulfill({ status: 403, json: {} }));
   await page.goto('/pages/workers/cook/index.html');
   const form = page.locator('[data-inventory="fish"]');
   await form.getByLabel('Продукт', { exact: true }).fill('Тунец');

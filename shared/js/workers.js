@@ -7,6 +7,39 @@ const status = document.querySelector('#worker-status');
 const error = document.querySelector('#worker-error');
 const pendingDeletes = new Set();
 
+function confirmDeletion(product) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'delete-dialog';
+    dialog.setAttribute('aria-labelledby', 'delete-dialog-title');
+    const title = document.createElement('h2');
+    title.id = 'delete-dialog-title';
+    title.textContent = 'Удалить продукт?';
+    const description = document.createElement('p');
+    description.textContent = `Удалить продукт «${value(product)}» из базы данных? Это действие нельзя отменить.`;
+    const buttons = document.createElement('form');
+    buttons.method = 'dialog';
+    buttons.className = 'form-buttons';
+    for (const [label, result] of [['Отмена', 'cancel'], ['Удалить навсегда', 'delete']]) {
+      const button = document.createElement('button');
+      button.type = 'submit';
+      button.className = 'text-link';
+      button.textContent = label;
+      button.value = result;
+      if (result === 'cancel') button.autofocus = true;
+      buttons.append(button);
+    }
+    dialog.append(title, description, buttons);
+    dialog.addEventListener('close', () => {
+      const confirmed = dialog.returnValue === 'delete';
+      dialog.remove();
+      resolve(confirmed);
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 function redirect(path) {
   window.location.replace(path);
 }
@@ -69,7 +102,9 @@ function renderRows(id, rows, fields, table) {
       remove.addEventListener('click', async () => {
         const form = document.querySelector(`[data-inventory="${table}"]`);
         if (pendingDeletes.has(deleteKey) || form.querySelector('[type="submit"]').disabled) return;
-        if (!window.confirm(`Удалить продукт «${value(item.product)}» из базы данных? Это действие нельзя отменить.`)) return;
+        if (document.querySelector('.delete-dialog[open]')) return;
+        if (!await confirmDeletion(item.product)) return;
+        if (pendingDeletes.has(deleteKey) || form.querySelector('[type="submit"]').disabled) return;
         const message = form.querySelector('[role="status"]');
         pendingDeletes.add(deleteKey);
         remove.disabled = true;
@@ -156,14 +191,15 @@ for (const form of document.querySelectorAll('[data-inventory]')) {
     let saved = false;
     try {
       const data = new FormData(form);
+      const amount = Number(data.get('amount'));
       await saveInventory(form.dataset.inventory, {
-        product: data.get('product'), date: data.get('date'), amount: Number(data.get('amount')),
+        product: data.get('product'), date: data.get('date'), amount,
       }, form.dataset.id ?? null);
       saved = true;
       form.reset();
       await loadInventory();
       error.hidden = true;
-      message.textContent = 'Запись сохранена.';
+      message.textContent = amount === 0 ? 'Запись сохранена. Нулевые остатки скрыты из списка.' : 'Запись сохранена.';
     } catch (error) {
       message.textContent = saved ? 'Запись сохранена, но список не обновился. Перезагрузите страницу.' : `Не удалось сохранить запись. ${error.status ? 'Проверьте права и миграцию базы данных.' : error.message}`;
     } finally {
@@ -177,7 +213,10 @@ accountForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const button = accountForm.querySelector('[type="submit"]');
   const message = accountForm.querySelector('[role="status"]');
+  if (button.disabled) return;
   button.disabled = true;
+  accountForm.setAttribute('aria-busy', 'true');
+  message.textContent = 'Создаём аккаунт…';
   try {
     const data = new FormData(accountForm);
     const account = await createAccount({ email: data.get('email'), password: data.get('password'), role: data.get('role') });
@@ -186,6 +225,7 @@ accountForm?.addEventListener('submit', async (event) => {
   } catch (error) {
     message.textContent = error.message;
   } finally {
+    accountForm.removeAttribute('aria-busy');
     button.disabled = false;
   }
 });

@@ -6,6 +6,11 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["scripts/serve.js"],
       "port": 5173
+    },
+    {
+      "name": "website-secure",
+      "url": "http://127.0.0.1:5175",
+      "port": 5175
     }
   ]
 }

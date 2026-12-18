@@ -45,5 +45,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .operation-status { grid-column: 1 / -1; margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .inventory-row-actions .text-link + .text-link { margin-left: 20px; }
 .delete-product { color: #812f1c; }
+.delete-dialog { width: min(480px, calc(100% - 40px)); padding: 28px; border: 1px solid var(--line); background: var(--coconut); color: var(--ink); }
+.delete-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.delete-dialog h2 { font-size: 28px; }
+.delete-dialog p { margin-block: 20px; line-height: 1.6; overflow-wrap: anywhere; }
+.delete-dialog .form-buttons { justify-content: flex-end; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 650px) { .inventory-form { grid-template-columns: 1fr; padding: 16px; } }

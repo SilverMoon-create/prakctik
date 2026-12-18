@@ -188,7 +188,10 @@ export async function getInventory(table) {
   try {
     const rows = await supabaseRequest(path, { accessToken: session.access_token });
     if (!Array.isArray(rows)) throw new Error('Сервер вернул неверные данные.');
-    return rows;
+    const amountField = inventoryPaths[table].fields.amount;
+    // Keep historical zero-stock records in the database, but never display them.
+    return rows.filter(row => row[amountField] === null || row[amountField] === undefined
+      || row[amountField] === '' || Number(row[amountField]) !== 0);
   } catch (error) {
     if (isAuthFailure(error)) clearSession();
     throw new Error('Не удалось получить данные склада.');
@@ -208,12 +211,30 @@ export async function saveInventory(table, { product, date, amount }, id = null)
   const worker = session && await workerFor(session);
   if (!worker || !['cook', 'manager'].includes(worker.role)) throw new Error('Изменять склад могут только повар и менеджер.');
   const { path, fields } = inventoryPaths[table];
-  const body = { [fields.product]: product.trim(), [fields.date]: date, [fields.amount]: amount };
-  const rows = await supabaseRequest(`${path}?select=inventory_id${id === null ? '' : `&inventory_id=eq.${encodeURIComponent(id)}`}`, {
-    method: id === null ? 'POST' : 'PATCH', accessToken: session.access_token, body,
-    prefer: 'return=representation',
-  });
-  if (!Array.isArray(rows) || rows.length !== 1) throw new Error('Запись не сохранена. Обновите страницу и проверьте права доступа.');
+  let rows;
+  try {
+    rows = id === null
+      ? await supabaseRequest('/rest/v1/rpc/add_inventory', {
+        method: 'POST', accessToken: session.access_token,
+        body: { warehouse: table, product_name: product.trim(), registration_date: date, quantity: amount },
+      })
+      : await supabaseRequest(`${path}?select=inventory_id&inventory_id=eq.${encodeURIComponent(id)}`, {
+        method: 'PATCH', accessToken: session.access_token,
+        body: { [fields.product]: product.trim(), [fields.date]: date, [fields.amount]: amount },
+        prefer: 'return=representation',
+      });
+  } catch (error) {
+    if (error.data?.code === '23505') {
+      throw new Error('На эту дату уже есть такой продукт. Добавьте количество через новую запись или измените существующую строку.');
+    }
+    if (error.data?.code === 'PGRST202' || error.data?.code === '42883') {
+      throw new Error('Сначала выполните миграцию supabase/inventory-aggregation.sql в Supabase SQL Editor.');
+    }
+    throw error;
+  }
+  if (!Array.isArray(rows) || rows.length !== 1 || typeof rows[0]?.inventory_id !== 'string') {
+    throw new Error('Запись не сохранена. Обновите страницу и проверьте права доступа.');
+  }
 }
 
 export async function deleteInventory(table, id) {
@@ -238,12 +259,26 @@ export async function createAccount({ email, password, role }) {
   const session = await activeSession();
   const worker = session && await workerFor(session);
   if (worker?.role !== 'admin') throw new Error('Требуется роль администратора.');
-  const response = await fetch('/api/accounts', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-    body: JSON.stringify({ email, password, role }),
-  });
+  let response;
+  try {
+    response = await fetch('/api/accounts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify({ email, password, role }),
+      signal: AbortSignal.timeout(90000),
+    });
+  } catch {
+    throw new Error('Ответ сервера не получен. Проверьте Authentication → Users в Supabase перед повтором: аккаунт мог быть создан.');
+  }
+  if ([404, 405].includes(response.status)) {
+    throw new Error('Сервис создания аккаунтов недоступен. Запустите сайт через npm start с серверным SUPABASE_SECRET_KEY; статический хостинг не поддерживает эту операцию.');
+  }
   const result = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(result?.message ?? 'Не удалось создать аккаунт.');
-  return result;
+  if (!response.ok) {
+    throw new Error(typeof result?.message === 'string' ? result.message : 'Сервис аккаунтов вернул ошибку. Проверьте аккаунт в Supabase перед повтором.');
+  }
+  if (response.status !== 201 || typeof result?.email !== 'string' || !result.email || result.role !== role) {
+    throw new Error('Сервер не подтвердил создание аккаунта. Проверьте Authentication → Users в Supabase перед повтором.');
+  }
+  return { email: result.email, role: result.role };
 }

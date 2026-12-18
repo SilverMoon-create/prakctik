@@ -125,5 +125,8 @@ server.on('error', (error) => {
 
 server.listen(port, '127.0.0.1', () => {
   console.log(`Открыть: http://127.0.0.1:${server.address().port}`);
+  if (!(process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY)?.trim()) {
+    console.warn('Создание аккаунтов отключено: задайте SUPABASE_SECRET_KEY только на сервере и перезапустите npm start.');
+  }
   console.log('Для остановки нажмите Ctrl+C.');
 });

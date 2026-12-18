@@ -238,13 +238,14 @@ test('inventory writes map fields, use stable IDs, and require a food worker rol
   responder = ({ url, options }) => {
     if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
     if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role }]);
-    assert.equal(options.headers.Prefer, 'return=representation');
+    if (options.method === 'PATCH') assert.equal(options.headers.Prefer, 'return=representation');
     return response(200, [{ inventory_id: userId }]);
   };
   const item = { product: ' Тунец ', date: '2026-12-15', amount: 2.5 };
   await saveInventory('fish', item);
   assert.equal(requests.at(-1).options.method, 'POST');
-  assert.deepEqual(JSON.parse(requests.at(-1).options.body), { product: 'Тунец', date_of_reg: item.date, 'ammount-kg': 2.5 });
+  assert.equal(requests.at(-1).url.pathname, '/rest/v1/rpc/add_inventory');
+  assert.deepEqual(JSON.parse(requests.at(-1).options.body), { warehouse: 'fish', product_name: 'Тунец', registration_date: item.date, quantity: 2.5 });
   await saveInventory('food-storage', item, userId);
   assert.equal(requests.at(-1).options.method, 'PATCH');
   assert.equal(requests.at(-1).url.searchParams.get('inventory_id'), `eq.${userId}`);
@@ -266,4 +267,41 @@ test('inventory validation rejects invalid fields, missing rows, and injection I
     return response(200, []);
   };
   await assert.rejects(saveInventory('fish', valid, userId), /не сохранена/);
+});
+
+test('inventory reads hide numeric and serialized zero stock for both warehouses', async () => {
+  session();
+  for (const [table, field] of [['fish', 'ammount-kg'], ['food-storage', 'ammount_kg']]) {
+    responder = ({ url }) => {
+      if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+      if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'admin' }]);
+      return response(200, [
+        { product: 'Ноль', [field]: 0 }, { product: 'Ноль строкой', [field]: '0.000' },
+        { product: 'Остаток', [field]: 0.25 }, { product: 'Старые данные', [field]: null },
+      ]);
+    };
+    assert.deepEqual((await getInventory(table)).map(row => row.product), ['Остаток', 'Старые данные']);
+  }
+});
+
+test('inventory additions require the RPC migration and never fall back to unsafe inserts', async () => {
+  session();
+  responder = ({ url }) => {
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'cook' }]);
+    return response(404, { code: 'PGRST202' });
+  };
+  await assert.rejects(saveInventory('fish', { product: 'Тунец', date: '2026-12-18', amount: 1 }), /inventory-aggregation.sql/);
+  assert.equal(requests.filter(request => request.options.method === 'POST').length, 1);
+  assert.equal(requests.at(-1).url.pathname, '/rest/v1/rpc/add_inventory');
+});
+
+test('inventory edit collisions explain how to add stock instead of creating duplicate rows', async () => {
+  session();
+  responder = ({ url }) => {
+    if (url.pathname === '/auth/v1/user') return response(200, { id: userId });
+    if (url.pathname === '/rest/v1/worker_profiles') return response(200, [{ role: 'manager' }]);
+    return response(409, { code: '23505' });
+  };
+  await assert.rejects(saveInventory('fish', { product: 'Тунец', date: '2026-12-18', amount: 1 }, userId), /уже есть такой продукт/);
 });
